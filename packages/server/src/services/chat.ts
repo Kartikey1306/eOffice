@@ -1,5 +1,6 @@
-import { Server as HttpServer } from 'http';
+import { Server as HttpServer, IncomingMessage } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
+import { verifyToken } from '../middleware/auth';
 
 interface ChatUser {
   id: string;
@@ -45,7 +46,20 @@ export function setupChat(server: HttpServer): WebSocketServer {
     }
   });
 
-  wss.on('connection', (ws: WebSocket) => {
+  wss.on('connection', (ws: WebSocket, request: IncomingMessage) => {
+    // Authenticate via query param token, as /ws/collab and /ws/signal do
+    const url = new URL(request.url || '', `http://${request.headers.host}`);
+    const token = url.searchParams.get('token');
+    const payload = token ? verifyToken(token) : null;
+
+    if (!payload) {
+      ws.close(4001, 'Authentication required');
+      return;
+    }
+
+    // Who is talking comes from the token, never from the client's messages
+    const authId = (payload.id as string) || generateId();
+    const authName = (payload.username as string) || 'Anonymous';
     let currentUser: ChatUser | null = null;
 
     ws.on('message', (data) => {
@@ -55,8 +69,8 @@ export function setupChat(server: HttpServer): WebSocketServer {
         switch (msg.type) {
           case 'join': {
             currentUser = {
-              id: msg.userId || generateId(),
-              name: msg.userName || 'Anonymous',
+              id: authId,
+              name: authName,
               ws,
               channelId: msg.channelId || 'general',
               status: 'online',

@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { WS_URL } from '../../../shared/config';
-import { getUser } from '../../../shared/config';
+import { getToken, getUser } from '../../../shared/config';
 
 export interface Channel { id: string; name: string; members: number; description?: string; }
 export interface Message {
@@ -52,8 +52,12 @@ export function useConnect() {
   const connectWs = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
+    // The chat server requires a signed-in user; without a token stay in offline mode
+    const token = getToken();
+    if (!token) return;
+
     const user = getUser();
-    const ws = new WebSocket(`${WS_URL}/ws/chat`);
+    const ws = new WebSocket(`${WS_URL}/ws/chat?token=${encodeURIComponent(token)}`);
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -213,8 +217,10 @@ export function useConnect() {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       setConnected(false);
+      // 4001: the server refused the token, so retrying with it cannot succeed
+      if (event.code === 4001) return;
       // Auto-reconnect after 3 seconds
       reconnectTimerRef.current = setTimeout(() => connectWs(), 3000);
     };
